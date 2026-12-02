@@ -173,16 +173,18 @@ const mq = matchMedia('(prefers-color-scheme: light)');
 function effectiveTheme() {
   return settings.theme === 'auto' ? (mq.matches ? 'light' : 'dark') : settings.theme;
 }
+const isModern = () => settings.layout === 'modern';
+const isSoft = () => settings.layout === 'clean' || settings.layout === 'modern';
 function applyLayout() {
-  const clean = settings.layout === 'clean';
-  document.documentElement.classList.toggle('clean', clean);
-  setIconStyle(clean ? 'line' : 'pixel');
+  document.documentElement.classList.toggle('clean', isSoft());
+  document.documentElement.classList.toggle('modern', isModern());
+  setIconStyle(isSoft() ? 'line' : 'pixel');
 }
 function applyTheme() {
   applyLayout();
   const t = effectiveTheme();
   document.documentElement.dataset.theme = t;
-  $('meta[name="theme-color"]').content = t === 'light' ? '#efedff' : '#0e0c24';
+  $('meta[name="theme-color"]').content = isModern() ? (t === 'light' ? '#eef1fb' : '#090c1a') : t === 'light' ? '#efedff' : '#0e0c24';
 }
 mq.addEventListener('change', applyTheme);
 
@@ -212,6 +214,7 @@ function buildHud() {
     <div class="tower" id="tower" aria-hidden="true"></div>
     <span class="tower-count" id="towerCount" aria-hidden="true"></span>
     <canvas class="hero" id="hero" aria-hidden="true" title="Dein Held steht auf allem, was du heute geschafft hast"></canvas>
+    <div class="mhead" id="mhead"></div>
     <div class="hud-ground">
       <span class="stat"><span class="flame">${icon('flame', 13)}</span><span id="streakTxt"></span></span>
       <span class="stat"><span id="ringBig"></span><span id="goalTxt"></span></span>
@@ -304,6 +307,7 @@ function renderHud(force = false) {
   $('#sLives').title = livesTip;
   const evs = eventsOn(today()).slice(-9);
   $('#towerMini').innerHTML = evs.map((e) => `<i style="background:${brickColor(e)}"></i>`).join('');
+  if (isModern()) renderMhead(s);
   const key = `${level}|${phaseFor()}|${$('#scene').clientWidth}`;
   if (force || key !== lastScene) {
     lastScene = key;
@@ -311,6 +315,85 @@ function renderHud(force = false) {
     drawHero($('#hero'), level);
     drawHero($('#heroMini'), level);
   }
+}
+
+// ---------- Modern: Kopfzeile, Hero-Karte, Wochenleiste ----------
+function greeting() {
+  const h = new Date().getHours();
+  return h < 5 ? 'Gute Nacht' : h < 11 ? 'Guten Morgen' : h < 17 ? 'Hallo' : h < 22 ? 'Guten Abend' : 'Gute Nacht';
+}
+function firstName() {
+  const raw = (session?.user?.email || '').split('@')[0].split(/[._\-+0-9]/)[0];
+  return raw.length >= 2 ? raw[0].toUpperCase() + raw.slice(1).toLowerCase() : '';
+}
+function renderMhead(s) {
+  const { level, into, need, title } = s.level;
+  const name = firstName();
+  const avatar = settings.game
+    ? `<button class="m-avatar" data-act="trophies" style="--p:${Math.round((into / need) * 100)}%" aria-label="Level ${level}, ${into} von ${need} XP. Erfolge ansehen" title="${title}: ${into}/${need} XP"><span>${level}</span></button>`
+    : `<span class="m-avatar plain" aria-hidden="true"><span>${esc((name || 'Q')[0])}</span></span>`;
+  $('#mhead').innerHTML = `${avatar}
+    <div class="m-hello"><b>${greeting()}${name ? `, ${esc(name)}` : ''}</b><small>${fmtDay(today(), { weekday: 'long', day: 'numeric', month: 'long' })}</small></div>
+    ${settings.game ? `<button class="m-chip" data-act="trophies" title="${s.streak} ${s.streak === 1 ? 'Tag' : 'Tage'} Streak, bester: ${s.bestStreak}">${icon('flame', 12)}<b>${s.streak}</b></button>` : ''}
+    <button class="m-round" data-act="settings" aria-label="Einstellungen">${icon('gear', 16)}</button>`;
+}
+
+function heroHtml(v, open) {
+  const t = open[0];
+  if (!t) {
+    const n = eventsOn(today()).length;
+    return `<section class="m-hero empty">
+      <div class="m-hero-top"><span class="m-label">Als Nächstes</span></div>
+      <p class="m-hero-title">${n ? 'Alles erledigt für jetzt' : 'Nichts offen'}</p>
+      <p class="m-hero-sub">${n ? `${n} ${n === 1 ? 'Aufgabe' : 'Aufgaben'} heute geschafft.` : 'Schreib unten eine Aufgabe rein oder plane deine Woche.'}</p>
+      <div class="m-hero-actions"><button class="m-pill light" data-view="week">${icon('week', 12)} Woche planen</button></div>
+    </section>`;
+  }
+  const d = dueInfo(t.due);
+  const r = game.rewardFor(t, { combo: game.comboAt(S.xp_events) });
+  const subs = childrenOf(t.id);
+  const meta = [];
+  if (PRIO[t.priority]) meta.push(`<span class="m-tag">${icon('flag', 9)}${PRIO[t.priority].label}</span>`);
+  if (isSmart(v) && listById(t.list_id) && S.lists.length > 1) meta.push(`<span class="m-tag">${icon('list', 9)}${esc(listById(t.list_id).title)}</span>`);
+  if (subs.length) meta.push(`<span class="m-tag">${icon('sub', 9)}${subs.filter((c) => c.completed).length}/${subs.length}</span>`);
+  if (t.starred) meta.push(`<span class="m-tag">${icon('star', 9)}Markiert</span>`);
+  const swap = ui.lastHero && ui.lastHero !== t.id ? ' swap' : '';
+  ui.lastHero = t.id;
+  return `<section class="m-hero${swap}${d?.cls === 'overdue' ? ' late' : ''}" data-id="${t.id}">
+    <div class="m-hero-top"><span class="m-label">Als Nächstes</span>${open.length > 1 ? `<span class="m-badge" title="${open.length} offen">${open.length}</span>` : ''}<span class="m-when">${d ? esc(d.label) : ''}</span></div>
+    <button class="m-hero-title" data-act="open" data-id="${t.id}">${esc(t.title || 'Ohne Titel')}</button>
+    ${meta.length ? `<div class="m-hero-meta">${meta.join('')}</div>` : ''}
+    <div class="m-hero-actions">
+      <button class="m-pill light" data-act="hero-done" data-id="${t.id}">${icon('check', 12)} Erledigen${settings.game ? ` <span class="m-xp">+${r.xp} XP</span>` : ''}</button>
+      <button class="m-pill ink" data-act="focus">Fokus ${icon('right', 8)}</button>
+    </div>
+  </section>`;
+}
+
+function dayStripHtml() {
+  const start = weekStart(0), t0 = today();
+  const s = currentStats();
+  const openTop = S.tasks.filter((t) => !t.completed && !t.parent_id);
+  const days = [...Array(7)].map((_, i) => game.addDays(start, i));
+  const cells = days.map((d, i) => {
+    const done = eventsOn(d).length;
+    const planned = openTop.filter((t) => t.due === d).length;
+    const state = d < t0 ? 'past' : d === t0 ? 'today' : 'future';
+    const dots = d <= t0
+      ? '<i class="on"></i>'.repeat(Math.min(done, 3))
+      : '<i></i>'.repeat(Math.min(planned, 3));
+    const label = `${DAY_NAMES[i]}, ${done} erledigt, ${planned} geplant`;
+    return `<button class="m-day ${state}" data-act="day-strip" data-day="${d}" aria-label="${label}"${d === t0 ? ' id="mToday"' : ''}>
+      <small>${DAY_SHORT[i]}</small><span class="m-num">${Number(d.slice(8))}</span><span class="m-dots">${dots}</span></button>`;
+  }).join('');
+  const goal = settings.game
+    ? `<span class="m-goal" title="${s.doneToday >= s.goal ? 'Tagesziel geschafft' : `Noch ${s.goal - s.doneToday} bis zum Tagesziel`}">${ring(s.doneToday, s.goal, 16)}<b>${Math.min(s.doneToday, s.goal)}/${s.goal}</b></span>
+       <span class="m-lives" title="${s.hearts} von ${s.maxHearts} Herzen">${livesHtml(s.hearts, 10)}</span>`
+    : '';
+  return `<section class="m-week">
+    <div class="m-week-head"><b>Diese Woche</b>${goal}</div>
+    <div class="m-days">${cells}</div>
+  </section>`;
 }
 
 function heroJump() {
@@ -325,7 +408,8 @@ function heroJump() {
 // ---------- Render ----------
 function render() {
   $('#app').classList.toggle('no-game', !settings.game);
-  $('#app').classList.toggle('clean', settings.layout === 'clean');
+  $('#app').classList.toggle('clean', isSoft());
+  $('#app').dataset.screen = ui.screen;
   $('#app').classList.toggle('hud-closed', !settings.hudOpen);
   const wide = ui.screen === 'main' && currentView() === 'week' && window.innerWidth >= 900;
   $('#app').classList.toggle('wide', wide);
@@ -425,7 +509,8 @@ function mainHtml() {
 
   const banner = !session ? `<button class="banner" data-act="settings">${icon('lock', 12)}<span>Anmelden, damit deine Aufgaben gesichert sind</span>${icon('right', 8)}</button>` : '';
   const resetSmart = smart && mode === 'manual' ? `<button class="linkbtn" data-act="smart-prio">Nach Priorität</button>` : '';
-  return `${banner}<div class="top">${tabsHtml(v)}${addRow}<div class="sub-head"><span>${sub}${resetSmart ? ' ' : ''}${resetSmart}</span>${overdue ? `<span class="warn">${overdue} überfällig</span>` : ''}</div>${ui.renaming && !smart ? '' : hint}</div>
+  const intro = isModern() && !(ui.renaming && !smart) ? `${heroHtml(v, open)}${v === 'today' ? dayStripHtml() : ''}` : '';
+  return `${banner}${intro}<div class="top">${tabsHtml(v)}${addRow}<div class="sub-head"><span>${sub}${resetSmart ? ' ' : ''}${resetSmart}</span>${overdue ? `<span class="warn">${overdue} überfällig</span>` : ''}</div>${ui.renaming && !smart ? '' : hint}</div>
     ${empty}
     <ul class="tasks" id="openList">${rows}</ul>
     ${done.length ? `<button class="done-toggle" data-act="toggle-done" aria-expanded="${showDone}">${icon('right', 8)} Erledigt (${done.length})</button>
@@ -717,8 +802,8 @@ function settingsHtml() {
     ${syncCard}
     <div class="card"><h3>Darstellung</h3>
       <div class="switch-row"><span>Farbschema</span><span class="seg">${seg('auto', 'Auto')}${seg('dark', 'Dunkel')}${seg('light', 'Hell')}</span></div>
-      <div class="switch-row"><span>Ansicht<small>Kompakt: ruhige Liste. Spiel: Pixel-Karten.</small></span><span class="seg"><button data-layout-set="clean" aria-pressed="${settings.layout === 'clean'}">Kompakt</button><button data-layout-set="game" aria-pressed="${settings.layout === 'game'}">Spiel</button></span></div>
-      ${sw('hudOpen', 'Große Szene oben', 'Sonst nur die schmale Leiste mit laufendem Held')}
+      <div class="switch-row"><span>Ansicht<small>Kompakt: ruhige Liste. Modern: Verläufe und große Karten. Spiel: Pixel-Welt.</small></span><span class="seg"><button data-layout-set="clean" aria-pressed="${settings.layout === 'clean'}">Kompakt</button><button data-layout-set="modern" aria-pressed="${settings.layout === 'modern'}">Modern</button><button data-layout-set="game" aria-pressed="${settings.layout === 'game'}">Spiel</button></span></div>
+      ${isModern() ? '' : sw('hudOpen', 'Große Szene oben', 'Sonst nur die schmale Leiste mit laufendem Held')}
       ${sw('game', 'Spielmodus', 'XP, Level, Turm, Streak und Erfolge anzeigen')}
       ${sw('sound', 'Sounds', 'Kurze 8-Bit-Töne beim Abhaken und Level-Up')}
       <div class="switch-row"><span>Tagesziel<small>Aufgaben pro Tag. Erreichst du es, bekommst du ein Herz zurück.</small></span><input class="input num" id="goalInput" type="number" min="1" max="20" value="${Number(settings.goal) || 3}"></div>
@@ -921,7 +1006,10 @@ function sparks(anchor) {
 function flyBrick(anchor, t) {
   if (reduceMotion()) return;
   const from = anchor.getBoundingClientRect();
-  const tower = (settings.hudOpen ? $('#tower') : $('#towerMini')).getBoundingClientRect();
+  const target = isModern() ? ($('#mToday') || $('.m-avatar')) : settings.hudOpen ? $('#tower') : $('#towerMini');
+  if (!target) return;
+  const tower = target.getBoundingClientRect();
+  if (!tower.width) return;
   const b = document.createElement('i');
   b.className = 'fly-brick';
   b.style.background = PRIO[t.priority]?.color || (t.starred ? '#ffd23f' : '#4ef0a0');
@@ -933,7 +1021,7 @@ function flyBrick(anchor, t) {
     { transform: 'translate(0,0)' },
     { transform: `translate(${dx * 0.5}px, ${dy - 40}px)`, offset: 0.55 },
     { transform: `translate(${dx}px, ${dy}px)` },
-  ], { duration: 420, easing: 'steps(10)', fill: 'forwards' });
+  ], { duration: isModern() ? 520 : 420, easing: isModern() ? 'cubic-bezier(.3,.7,.4,1)' : 'steps(10)', fill: 'forwards' });
   setTimeout(() => b.remove(), 440);
 }
 
@@ -1096,6 +1184,14 @@ async function onClick(e) {
     case 'toggle': return toggleTask(id, row);
     case 'star': { const t = taskById(id); return updateTask(id, { starred: !t.starred }); }
     case 'open': e.preventDefault(); return openDetail(actEl.dataset.id);
+    case 'hero-done': return toggleTask(actEl.dataset.id, actEl);
+    case 'day-strip': {
+      const d = actEl.dataset.day;
+      ui.weekOffset = 0;
+      setView('week');
+      requestAnimationFrame(() => document.getElementById(`day-${d}`)?.scrollIntoView({ block: 'start', behavior: reduceMotion() ? 'auto' : 'smooth' }));
+      return;
+    }
     case 'sheet-menu': ui.sheet = 'menu'; ui.confirmDelete = false; return renderSheet();
     case 'close-sheet': ui.sheet = null; ui.confirmDelete = false; return renderSheet();
     case 'settings': ui.screen = 'settings'; ui.authMsg = null; config = await sync.getConfig(); render(); return toTop();
