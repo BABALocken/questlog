@@ -318,24 +318,22 @@ function renderHud(force = false) {
 }
 
 // ---------- Modern: Kopfzeile, Hero-Karte, Wochenleiste ----------
-function greeting() {
-  const h = new Date().getHours();
-  return h < 5 ? 'Gute Nacht' : h < 11 ? 'Guten Morgen' : h < 17 ? 'Hallo' : h < 22 ? 'Guten Abend' : 'Gute Nacht';
-}
-function firstName() {
-  const raw = (session?.user?.email || '').split('@')[0].split(/[._\-+0-9]/)[0];
-  return raw.length >= 2 ? raw[0].toUpperCase() + raw.slice(1).toLowerCase() : '';
+function viewTitle() {
+  if (ui.screen !== 'main') return '';
+  const v = currentView();
+  return v === 'today' ? 'Heute' : v === 'week' ? 'Woche' : v === 'starred' ? 'Markiert' : listById(v)?.title || 'Questlog';
 }
 function renderMhead(s) {
   const { level, into, need, title } = s.level;
-  const name = firstName();
-  const avatar = settings.game
-    ? `<button class="m-avatar" data-act="trophies" style="--p:${Math.round((into / need) * 100)}%" aria-label="Level ${level}, ${into} von ${need} XP. Erfolge ansehen" title="${title}: ${into}/${need} XP"><span>${level}</span></button>`
-    : `<span class="m-avatar plain" aria-hidden="true"><span>${esc((name || 'Q')[0])}</span></span>`;
-  $('#mhead').innerHTML = `${avatar}
-    <div class="m-hello"><b>${greeting()}${name ? `, ${esc(name)}` : ''}</b><small>${fmtDay(today(), { weekday: 'long', day: 'numeric', month: 'long' })}</small></div>
-    ${settings.game ? `<button class="m-chip" data-act="trophies" title="${s.streak} ${s.streak === 1 ? 'Tag' : 'Tage'} Streak, bester: ${s.bestStreak}">${icon('flame', 12)}<b>${s.streak}</b></button>` : ''}
-    <button class="m-round" data-act="settings" aria-label="Einstellungen">${icon('gear', 16)}</button>`;
+  const game_ = settings.game;
+  $('#mhead').innerHTML = `
+    <div class="m-row"><small>${fmtDay(today(), { weekday: 'long', day: 'numeric', month: 'long' })}</small>
+    <div class="m-tools">
+      ${game_ ? `<button class="m-streak" data-act="trophies" title="${s.streak} ${s.streak === 1 ? 'Tag' : 'Tage'} Streak, bester: ${s.bestStreak}" aria-label="${s.streak} Tage Streak">${icon('flame', 13)}<b>${s.streak}</b></button>
+      <button class="m-avatar" data-act="trophies" style="--p:${Math.round((into / need) * 100)}%" aria-label="Level ${level}, ${into} von ${need} XP. Erfolge ansehen" title="${title}: ${into}/${need} XP"><span>${level}</span></button>` : ''}
+      <button class="m-round" data-act="settings" aria-label="Einstellungen">${icon('gear', 18)}</button>
+    </div></div>
+    <h1>${esc(viewTitle())}</h1>`;
 }
 
 function heroHtml(v, open) {
@@ -353,14 +351,14 @@ function heroHtml(v, open) {
   const r = game.rewardFor(t, { combo: game.comboAt(S.xp_events) });
   const subs = childrenOf(t.id);
   const meta = [];
-  if (PRIO[t.priority]) meta.push(`<span class="m-tag">${icon('flag', 9)}${PRIO[t.priority].label}</span>`);
+  if (PRIO[t.priority]) meta.push(`<span class="m-tag m-prio ${PRIO[t.priority].cls}">${'!'.repeat(4 - t.priority)} ${PRIO[t.priority].label}</span>`);
   if (isSmart(v) && listById(t.list_id) && S.lists.length > 1) meta.push(`<span class="m-tag">${icon('list', 9)}${esc(listById(t.list_id).title)}</span>`);
   if (subs.length) meta.push(`<span class="m-tag">${icon('sub', 9)}${subs.filter((c) => c.completed).length}/${subs.length}</span>`);
   if (t.starred) meta.push(`<span class="m-tag">${icon('star', 9)}Markiert</span>`);
   const swap = ui.lastHero && ui.lastHero !== t.id ? ' swap' : '';
   ui.lastHero = t.id;
   return `<section class="m-hero${swap}${d?.cls === 'overdue' ? ' late' : ''}" data-id="${t.id}">
-    <div class="m-hero-top"><span class="m-label">Als Nächstes</span>${open.length > 1 ? `<span class="m-badge" title="${open.length} offen">${open.length}</span>` : ''}<span class="m-when">${d ? esc(d.label) : ''}</span></div>
+    <div class="m-hero-top"><span class="m-label">Als Nächstes</span>${open.length > 1 ? `<span class="m-count">1 von ${open.length}</span>` : ''}<span class="m-when ${d?.cls || ''}">${d ? esc(d.label) : ''}</span></div>
     <button class="m-hero-title" data-act="open" data-id="${t.id}">${esc(t.title || 'Ohne Titel')}</button>
     ${meta.length ? `<div class="m-hero-meta">${meta.join('')}</div>` : ''}
     <div class="m-hero-actions">
@@ -448,6 +446,17 @@ function counts(view) {
 }
 
 function tabsHtml(v) {
+  if (isModern()) {
+    const item = (id, ic, label) => {
+      const n = id === 'today' ? counts('today') : 0;
+      return `<button class="tab${v === id ? ' active' : ''}" data-view="${id}" role="tab" aria-selected="${v === id}"><span class="ti">${icon(ic, 18)}${n ? `<span class="n">${n}</span>` : ''}</span><span class="t">${esc(label)}</span></button>`;
+    };
+    return `<nav class="tabs" role="tablist" aria-label="Listen" id="tabs">
+      ${item('today', 'cal', 'Heute')}${item('week', 'week', 'Woche')}${item('starred', 'star', 'Markiert')}
+      ${sortedLists().map((l) => item(l.id, 'list', l.title)).join('')}
+      <button class="tab add-tab" data-act="new-list" aria-label="Neue Liste"><span class="ti">${icon('plus', 16)}</span><span class="t">Neu</span></button>
+    </nav>`;
+  }
   const tab = (id, ic, label, extra = '') => {
     const n = counts(id);
     return `<button class="tab${v === id ? ' active' : ''}${extra}" data-view="${id}" role="tab" aria-selected="${v === id}"${label ? '' : ` aria-label="${id === 'starred' ? 'Markiert' : ''}"`}>${ic ? icon(ic, 11) : ''}${label ? `<span class="t">${esc(label)}</span>` : ''}${n ? `<span class="n">${n}</span>` : ''}</button>`;
@@ -521,14 +530,15 @@ function taskRow(t, { showList = false, isSub = false, draggable = false, doneLi
   const d = dueInfo(t.due);
   const subs = !isSub && !doneList ? childrenOf(t.id) : [];
   const meta = [];
-  if (!isSub && PRIO[t.priority]) meta.push(`<span class="chip prio ${PRIO[t.priority].cls}">${icon('flag', 9)}${PRIO[t.priority].label}</span>`);
+  if (!isSub && PRIO[t.priority] && !isModern()) meta.push(`<span class="chip prio ${PRIO[t.priority].cls}">${icon('flag', 9)}${PRIO[t.priority].label}</span>`);
   if (d && !t.completed && !compact) meta.push(`<span class="chip ${d.cls}">${icon('cal', 10)}${d.label}</span>`);
   if (d && !t.completed && compact && d.cls === 'overdue') meta.push(`<span class="chip overdue">${icon('cal', 10)}${d.label}</span>`);
   if (subs.length) meta.push(`<span class="chip">${icon('sub', 9)}${subs.filter((s) => s.completed).length}/${subs.length}</span>`);
   if (showList && listById(t.list_id)) meta.push(`<span class="chip">${icon('list', 9)}${esc(listById(t.list_id).title)}</span>`);
   if (doneList && t.parent_id && taskById(t.parent_id)) meta.push(`<span class="chip">${icon('sub', 9)}${esc(taskById(t.parent_id).title)}</span>`);
   const r = game.rewardFor(t);
-  const title = t.title ? esc(t.title) : '<span style="color:var(--muted)">Ohne Titel</span>';
+  const bang = isModern() && !isSub && PRIO[t.priority] && !t.completed ? `<span class="m-bang ${PRIO[t.priority].cls}" aria-label="Priorität ${PRIO[t.priority].label}">${'!'.repeat(4 - t.priority)}</span> ` : '';
+  const title = bang + (t.title ? esc(t.title) : '<span style="color:var(--muted)">Ohne Titel</span>');
   const cls = ['task',
     t.completed && 'done', isSub && 'is-sub', compact && 'compact', next && !t.completed && 'next',
     !t.completed && PRIO[t.priority] && PRIO[t.priority].cls,
@@ -802,7 +812,7 @@ function settingsHtml() {
     ${syncCard}
     <div class="card"><h3>Darstellung</h3>
       <div class="switch-row"><span>Farbschema</span><span class="seg">${seg('auto', 'Auto')}${seg('dark', 'Dunkel')}${seg('light', 'Hell')}</span></div>
-      <div class="switch-row"><span>Ansicht<small>Kompakt: ruhige Liste. Modern: Verläufe und große Karten. Spiel: Pixel-Welt.</small></span><span class="seg"><button data-layout-set="clean" aria-pressed="${settings.layout === 'clean'}">Kompakt</button><button data-layout-set="modern" aria-pressed="${settings.layout === 'modern'}">Modern</button><button data-layout-set="game" aria-pressed="${settings.layout === 'game'}">Spiel</button></span></div>
+      <div class="switch-row"><span>Ansicht<small>Kompakt: ruhige Liste. Modern: klar und ruhig wie bei Apple. Spiel: Pixel-Welt.</small></span><span class="seg"><button data-layout-set="clean" aria-pressed="${settings.layout === 'clean'}">Kompakt</button><button data-layout-set="modern" aria-pressed="${settings.layout === 'modern'}">Modern</button><button data-layout-set="game" aria-pressed="${settings.layout === 'game'}">Spiel</button></span></div>
       ${isModern() ? '' : sw('hudOpen', 'Große Szene oben', 'Sonst nur die schmale Leiste mit laufendem Held')}
       ${sw('game', 'Spielmodus', 'XP, Level, Turm, Streak und Erfolge anzeigen')}
       ${sw('sound', 'Sounds', 'Kurze 8-Bit-Töne beim Abhaken und Level-Up')}
