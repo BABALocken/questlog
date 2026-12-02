@@ -11,7 +11,9 @@
 //   ein Listenname, z. B. Arbeit → nur Aufgaben aus dieser Liste
 //   beides geht auch: "5, Arbeit"
 
+const VERSION = 2; // bei jeder Änderung erhöhen: Widgets holen sich die neue Fassung selbst
 const SITE = 'https://babalocken.github.io/questlog/';
+const SCRIPT_URL = SITE + 'widget/questlog-widget.js';
 const SUPABASE_URL = 'https://guteyadyoehxtnsixkgj.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_LddJ7jqMOBKaHwyylS9eUQ_UVoXnZ03';
 const SESSION_KEY = 'questlog.session';
@@ -19,26 +21,25 @@ const CACHE_FILE = 'questlog-cache.json';
 const REFRESH_MINUTES = 10;
 const PAGE = 1000;
 
-// ---------- Farben (hell / dunkel wie in der App) ----------
+// ---------- Farben (iOS-Systemfarben, hell / dunkel) ----------
 const dyn = (light, dark) => Color.dynamic(new Color(light), new Color(dark));
 const C = {
-  bg: dyn('#f5f4fa', '#100f22'),
-  text: dyn('#16142e', '#f3f2fb'),
-  muted: dyn('#64628a', '#a3a1c6'),
-  accent: dyn('#5b48e8', '#ffd23f'),
-  red: dyn('#d42a5d', '#ff6b93'),
-  green: dyn('#12a05a', '#3ddc97'),
-  flame: dyn('#e8590c', '#ff9a3d'),
-  heart: dyn('#d42a5d', '#ff5d8f'),
-  heartEmpty: dyn('#c9c7dc', '#3a3860'),
-  prio: { 1: dyn('#d42a5d', '#ff5d8f'), 2: dyn('#c45d00', '#ff9a3d'), 3: dyn('#0a7fb0', '#5ee0ff') },
+  bg: dyn('#ffffff', '#1c1c1e'),
+  text: dyn('#000000', '#ffffff'),
+  muted: dyn('#8a8a8e', '#98989f'),
+  faint: dyn('#c7c7cc', '#48484a'),
+  accent: dyn('#007aff', '#0a84ff'),
+  red: dyn('#ff3b30', '#ff453a'),
+  green: dyn('#34c759', '#30d158'),
+  flame: dyn('#ff9500', '#ff9f0a'),
+  heart: dyn('#ff3b30', '#ff453a'),
+  heartEmpty: dyn('#e5e5ea', '#3a3a3c'),
+  prio: { 1: dyn('#ff3b30', '#ff453a'), 2: dyn('#ff9500', '#ff9f0a'), 3: dyn('#007aff', '#0a84ff') },
 };
 
 function F(weight, size) {
-  const rounded = Font[weight + 'RoundedSystemFont'];
-  if (typeof rounded === 'function') return rounded.call(Font, size);
-  const plain = Font[weight + 'SystemFont'];
-  return typeof plain === 'function' ? plain.call(Font, size) : Font.systemFont(size);
+  const f = Font[weight + 'SystemFont'];
+  return typeof f === 'function' ? f.call(Font, size) : Font.systemFont(size);
 }
 
 // ---------- Datum ----------
@@ -286,7 +287,7 @@ function ringImage(progress, size, width, color) {
   const r = (size - width) / 2;
   const c = size / 2;
   dc.setLineWidth(width);
-  dc.setStrokeColor(new Color('#8a88b0', 0.3));
+  dc.setStrokeColor(new Color('#8e8e93', 0.25));
   dc.strokeEllipse(new Rect(width / 2, width / 2, size - width, size - width));
   const p = Math.max(0, Math.min(1, progress));
   if (p > 0) {
@@ -313,7 +314,7 @@ function goalRing(stack, m, size, width, fontSize) {
   const done = m.doneToday >= m.goal;
   const ring = stack.addStack();
   ring.size = new Size(size, size);
-  ring.backgroundImage = ringImage(m.doneToday / m.goal, size, width, new Color(done ? '#22c47e' : '#7b6cf0'));
+  ring.backgroundImage = ringImage(m.doneToday / m.goal, size, width, new Color(done ? '#34c759' : '#007aff'));
   ring.centerAlignContent();
   if (done) addSymbol(ring, 'checkmark', fontSize, C.green);
   else addText(ring, `${m.doneToday}/${m.goal}`, F('bold', fontSize), C.text);
@@ -339,25 +340,30 @@ function heartsLine(stack, m, size) {
   return row;
 }
 
-function prioDot(stack, t, size) {
-  const dot = stack.addStack();
-  dot.size = new Size(size, size);
-  dot.cornerRadius = size / 2;
-  if (t.priority) dot.backgroundColor = C.prio[t.priority];
-  else { dot.borderColor = C.muted; dot.borderWidth = 1.3; }
+function circle(stack, size) {
+  const c = stack.addStack();
+  c.size = new Size(size, size);
+  c.cornerRadius = size / 2;
+  c.borderColor = C.faint;
+  c.borderWidth = 1.5;
+}
+
+function titleWithBang(stack, t, font, lines = 1) {
+  if (t.priority) addText(stack, '!'.repeat(4 - t.priority) + ' ', font, C.prio[t.priority], 1);
+  return addText(stack, t.title || 'Ohne Titel', font, C.text, lines);
 }
 
 function taskRow(stack, t, m, fontSize) {
   const row = stack.addStack();
   row.layoutHorizontally();
   row.centerAlignContent();
-  row.spacing = 7;
-  prioDot(row, t, Math.round(fontSize * 0.6));
-  addText(row, t.title || 'Ohne Titel', F('medium', fontSize), C.text);
-  row.addSpacer(4);
-  if (t.starred) addSymbol(row, 'star.fill', fontSize - 3, C.accent);
+  row.spacing = 0;
+  circle(row, Math.round(fontSize * 1.15));
+  row.addSpacer(8);
+  titleWithBang(row, t, F('regular', fontSize));
+  row.addSpacer(6);
   const d = dueLabel(t.due, m.today);
-  if (d) addText(row, d.text, F('semibold', fontSize - 2), d.color);
+  if (d) addText(row, d.text, F('regular', fontSize - 2), d.color);
   return row;
 }
 
@@ -427,11 +433,7 @@ function smallWidget(m, res) {
     row.layoutHorizontally();
     row.topAlignContent();
     row.spacing = 6;
-    const dotWrap = row.addStack();
-    dotWrap.layoutVertically();
-    dotWrap.addSpacer(5);
-    prioDot(dotWrap, next, 8);
-    addText(row, next.title || 'Ohne Titel', F('semibold', 15), C.text, 2);
+    titleWithBang(row, next, F('semibold', 15), 2);
     w.addSpacer(4);
     const meta = w.addStack();
     meta.layoutHorizontally();
@@ -586,6 +588,31 @@ async function makeWidget(family, opts) {
   return mediumWidget(m, res);
 }
 
+// ---------- Selbst-Update ----------
+// Holt höchstens alle 6 Stunden die aktuelle Fassung von der Website und ersetzt dieses Skript,
+// wenn dort eine höhere VERSION steht. Die neue Fassung gilt ab dem nächsten Lauf.
+const UPDATE_KEY = 'questlog.lastUpdateCheck';
+async function selfUpdate(force = false) {
+  try {
+    const last = Keychain.contains(UPDATE_KEY) ? Number(Keychain.get(UPDATE_KEY)) : 0;
+    if (!force && Date.now() - last < 6 * 3600000) return false;
+    Keychain.set(UPDATE_KEY, String(Date.now()));
+    const req = new Request(`${SCRIPT_URL}?t=${Date.now()}`);
+    req.timeoutInterval = 15;
+    const code = await req.loadString();
+    if (!req.response || req.response.statusCode !== 200) return false;
+    const found = code.match(/const VERSION = (\d+);/);
+    if (!found || Number(found[1]) <= VERSION) return false;
+    if (!code.includes('Questlog-Widget für Scriptable') || code.length < 5000) return false;
+    const path = module.filename;
+    const fm = path.includes('Mobile Documents') ? FileManager.iCloud() : FileManager.local();
+    fm.writeString(path, code);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
 // ---------- In der Scriptable-App ----------
 async function loginFlow(message) {
   const a = new Alert();
@@ -610,6 +637,14 @@ async function loginFlow(message) {
 }
 
 async function runInApp(opts) {
+  if (await selfUpdate(true)) {
+    const u = new Alert();
+    u.title = 'Widget aktualisiert';
+    u.message = 'Die neue Fassung ist installiert. Tippe das Skript noch einmal an.';
+    u.addAction('OK');
+    await u.presentAlert();
+    return;
+  }
   if (!readSession()) {
     const ok = await loginFlow();
     if (!ok) return;
@@ -647,6 +682,7 @@ function parseParam(raw) {
 
 const OPTS = parseParam(args.widgetParameter);
 if (config.runsInWidget) {
+  await selfUpdate();
   Script.setWidget(await makeWidget(config.widgetFamily, OPTS));
 } else {
   await runInApp(OPTS);
